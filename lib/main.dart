@@ -38,6 +38,14 @@ class FourEqualsTwentyApp extends StatelessWidget {
           title: '4=20',
           debugShowCheckedModeBanner: false,
           theme: buildAppTheme(palette),
+          builder: (context, child) {
+            return Directionality(
+              textDirection: controller.lang.isRtl
+                  ? TextDirection.rtl
+                  : TextDirection.ltr,
+              child: child ?? const SizedBox.shrink(),
+            );
+          },
           home: GameScreen(controller: controller),
         );
       },

@@ -60,7 +60,10 @@ class _LevelSelectorScreenState extends State<LevelSelectorScreen> {
                 children: [
                   IconButton(
                     icon: Icon(Icons.arrow_back, color: p.textPrimary),
-                    onPressed: () => Navigator.of(context).pop(),
+                    onPressed: () {
+                      c.playButtonFeedback();
+                      Navigator.of(context).pop();
+                    },
                   ),
                   const SizedBox(width: 4),
                   Text(
@@ -74,6 +77,7 @@ class _LevelSelectorScreenState extends State<LevelSelectorScreen> {
                   const Spacer(),
                   Text(
                     '${completed.length}/${mode.levelCount}',
+                    textDirection: TextDirection.ltr,
                     style: TextStyle(
                       color: p.textSecondary,
                       fontSize: 13,

@@ -17,12 +17,22 @@ enum HoldingPiece { none, openParen, closeParen }
 class GameController extends ChangeNotifier {
   final SoundService audio;
   final BackupChannelService backupChannel;
+  DateTime Function() _now;
 
   GameController({
     SoundService? audio,
     BackupChannelService? backupChannel,
+    DateTime Function()? clock,
   })  : audio = audio ?? SoundService(),
-        backupChannel = backupChannel ?? BackupChannelService();
+        backupChannel = backupChannel ?? BackupChannelService(),
+        _now = clock ?? DateTime.now;
+
+  /// Test hook to simulate day rollover cleanly.
+  @visibleForTesting
+  void setClock(DateTime Function() clock) {
+    _now = clock;
+    notifyListeners();
+  }
 
   SharedPreferences? _prefs;
   bool _initialized = false;
@@ -34,7 +44,7 @@ class GameController extends ChangeNotifier {
   bool _sfxEnabled = true;
   bool _musicEnabled = true;
   int _sceneStyle = 0; // 0 = Auto (varied), 1..5 = specific landscape
-  AppLang _lang = AppLang.fr;
+  AppLang _lang = AppLang.en;
 
   // Mode & progress state
   int _modeIndex = 0; // 0 = 4=20 (main mode)
@@ -42,6 +52,10 @@ class GameController extends ChangeNotifier {
   final Map<String, int> _currentLevelByMode = {};
   final Map<String, String> _lastSolutionByKey = {};
   int _totalHintsSeen = 0;
+
+  // Strict 1-solution-per-day limit (like 4=10!)
+  String? _lastDailySolutionDate; // "YYYY-MM-DD"
+  String? _lastDailySolutionKey; // "${modeId}_${levelIndex}"
 
   // Endless random practice mode
   bool _isRandomPractice = false;
@@ -68,7 +82,6 @@ class GameController extends ChangeNotifier {
   int _wrongAttemptTick = 0;
 
   // Help overlay state
-  int _hintStep = 0; // 0 = none, 1 = clue, 2 = full solution
   SolvedExpression? _cachedSolution;
 
   // Getters
@@ -88,10 +101,8 @@ class GameController extends ChangeNotifier {
     if (_sceneStyle >= 1 && _sceneStyle <= 5) {
       return _sceneStyle - 1;
     }
-    // Auto mode: smoothly varies across modes and every 5 levels!
-    final lvlBucket = _isRandomPractice
-        ? _randomSolvedCount
-        : (currentLevelIndex ~/ 5);
+    final lvlBucket =
+        _isRandomPractice ? _randomSolvedCount : (currentLevelIndex ~/ 5);
     return (_modeIndex + lvlBucket) % 5;
   }
 
@@ -105,8 +116,8 @@ class GameController extends ChangeNotifier {
   int get currentLevelIndex => _currentLevelByMode[currentMode.id] ?? 0;
   int get currentLevelNumber => currentLevelIndex + 1;
 
-  int get totalCompletedAllModes => _completedByMode.values
-      .fold<int>(0, (sum, set) => sum + set.length);
+  int get totalCompletedAllModes =>
+      _completedByMode.values.fold<int>(0, (sum, set) => sum + set.length);
 
   int get totalLevelsAllModes =>
       kAllGameModes.fold<int>(0, (sum, m) => sum + m.levelCount);
@@ -116,6 +127,35 @@ class GameController extends ChangeNotifier {
       return _randomLevel!;
     }
     return LevelDef.unpack(currentMode.packedLevels[currentLevelIndex]);
+  }
+
+  String get _currentPuzzleKey => _isRandomPractice
+      ? 'rand_${currentMode.id}_${_originalDigits.join()}'
+      : '${currentMode.id}_$currentLevelIndex';
+
+  String _todayDateKey() {
+    final now = _now();
+    final y = now.year.toString().padLeft(4, '0');
+    final m = now.month.toString().padLeft(2, '0');
+    final d = now.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  bool get hasUsedDailySolutionToday =>
+      _lastDailySolutionDate == _todayDateKey();
+
+  /// True when the player spent today's solution on THIS exact puzzle (so they can view it again today).
+  bool get isSolutionRevealedForCurrent =>
+      hasUsedDailySolutionToday && _lastDailySolutionKey == _currentPuzzleKey;
+
+  bool get canRevealDailySolutionNow =>
+      !hasUsedDailySolutionToday || isSolutionRevealedForCurrent;
+
+  Duration get timeUntilNextDailySolution {
+    final now = _now();
+    final tomorrow = DateTime(now.year, now.month, now.day + 1);
+    final diff = tomorrow.difference(now);
+    return diff.isNegative ? Duration.zero : diff;
   }
 
   String? get lastSolutionForCurrentLevel {
@@ -148,7 +188,6 @@ class GameController extends ChangeNotifier {
   int get wrongAttemptTick => _wrongAttemptTick;
   bool get allSlotsFilled => _ops.every((op) => op != null);
 
-  int get hintStep => _hintStep;
   SolvedExpression? get cachedSolution => _cachedSolution;
 
   Set<int> completedLevelsFor(String modeId) =>
@@ -168,12 +207,15 @@ class GameController extends ChangeNotifier {
     _musicEnabled = _prefs?.getBool('pref_music') ?? true;
     _sceneStyle = (_prefs?.getInt('pref_scene_style') ?? 0).clamp(0, 5);
     _totalHintsSeen = _prefs?.getInt('pref_hints_seen') ?? 0;
+    _lastDailySolutionDate = _prefs?.getString('pref_daily_sol_date');
+    _lastDailySolutionKey = _prefs?.getString('pref_daily_sol_key');
+
     final savedLang = _prefs?.getString('pref_lang');
     if (savedLang != null) {
-      _lang = savedLang == 'en' ? AppLang.en : AppLang.fr;
+      _lang = AppLang.fromCode(savedLang);
     } else {
       final sysLang = PlatformDispatcher.instance.locale.languageCode;
-      _lang = sysLang == 'fr' ? AppLang.fr : AppLang.en;
+      _lang = AppLang.fromCode(sysLang);
     }
 
     final savedModeId = _prefs?.getString('pref_mode_id') ?? 'm20';
@@ -200,7 +242,6 @@ class GameController extends ChangeNotifier {
     _initialized = true;
     _loadBoardForCurrentLevel();
 
-    // Non-blocking native audio initialization so startup & tests never wait on platform channel
     unawaited(
       audio.configure(
         sfxEnabled: _sfxEnabled,
@@ -225,7 +266,6 @@ class GameController extends ChangeNotifier {
     _isSolved = false;
     _lastResult = null;
     _lastDivisionByZero = false;
-    _hintStep = 0;
     _cachedSolution = null;
   }
 
@@ -241,6 +281,13 @@ class GameController extends ChangeNotifier {
     if (_hapticsEnabled) HapticFeedback.lightImpact();
   }
 
+  /// Crisp glass micro-tick for UI buttons (menu, toggles, tabs, selectors).
+  void playButtonFeedback() {
+    _hapticLight();
+    if (_sfxEnabled) unawaited(audio.playSfx(SoundEffect.button));
+  }
+
+  /// Soft matte-tile lift for picking up / dragging puzzle pieces.
   void playPickupFeedback() {
     _hapticLight();
     if (_sfxEnabled) unawaited(audio.playSfx(SoundEffect.pickup));
@@ -256,14 +303,16 @@ class GameController extends ChangeNotifier {
     if (_sfxEnabled) unawaited(audio.playSfx(SoundEffect.remove));
   }
 
-  // ---- Cross-device Backup & Restore ----
+  // ---- Cross-device Encrypted Binary Backup & Restore (.420sav) ----
 
-  String exportBackupCode() {
+  Uint8List exportBackupBytes() {
     final payload = BackupPayload(
-      timestampSec: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      timestampSec: _now().millisecondsSinceEpoch ~/ 1000,
       activeModeId: currentMode.id,
       totalHintsSeen: _totalHintsSeen,
       randomSolvedCount: _randomSolvedCount,
+      lastDailySolutionDate: _lastDailySolutionDate,
+      lastDailySolutionKey: _lastDailySolutionKey,
       currentLevelByMode: Map<String, int>.from(_currentLevelByMode),
       completedByMode: {
         for (final entry in _completedByMode.entries)
@@ -275,18 +324,17 @@ class GameController extends ChangeNotifier {
       hapticsEnabled: _hapticsEnabled,
       sfxEnabled: _sfxEnabled,
       musicEnabled: _musicEnabled,
+      sceneStyle: _sceneStyle,
       lang: _lang,
     );
-    return BackupCodec.encode(payload);
+    return BackupCodec.encodeBytes(payload);
   }
 
-  /// Imports a backup code (`4E20:...`) or backup file content and persists to SharedPreferences.
-  /// Returns the decoded [BackupPayload] on success, or `null` if invalid.
-  Future<BackupPayload?> importBackupCode(
-    String rawInput, {
+  Future<BackupPayload?> importBackupBytes(
+    Uint8List rawBytes, {
     bool merge = true,
   }) async {
-    final payload = BackupCodec.decode(rawInput);
+    final payload = BackupCodec.decodeBytes(rawBytes);
     if (payload == null) return null;
 
     if (!merge) {
@@ -322,20 +370,41 @@ class GameController extends ChangeNotifier {
       await _prefs?.setString('sol_${entry.key}', entry.value);
     }
 
-    _totalHintsSeen = merge
-        ? math.max(_totalHintsSeen, payload.totalHintsSeen)
-        : payload.totalHintsSeen;
+    _totalHintsSeen = math.max(_totalHintsSeen, payload.totalHintsSeen);
     _randomSolvedCount = merge
         ? math.max(_randomSolvedCount, payload.randomSolvedCount)
         : payload.randomSolvedCount;
     await _prefs?.setInt('pref_hints_seen', _totalHintsSeen);
     await _prefs?.setInt('random_solved', _randomSolvedCount);
 
+    // Anti-save-scum: NEVER clear today's daily-solution lock by re-importing an older save.
+    // Conversely, if the backup used today's solution on another device, carry the lock over.
+    final today = _todayDateKey();
+    final localUsedToday = _lastDailySolutionDate == today;
+    final backupUsedToday = payload.lastDailySolutionDate == today;
+    if (!localUsedToday && backupUsedToday) {
+      _lastDailySolutionDate = payload.lastDailySolutionDate;
+      _lastDailySolutionKey = payload.lastDailySolutionKey;
+      await _prefs?.setString(
+        'pref_daily_sol_date',
+        _lastDailySolutionDate!,
+      );
+      if (_lastDailySolutionKey != null) {
+        await _prefs?.setString(
+          'pref_daily_sol_key',
+          _lastDailySolutionKey!,
+        );
+      }
+    }
+
     final idx = kAllGameModes.indexWhere((m) => m.id == payload.activeModeId);
     if (idx >= 0) {
       _modeIndex = idx;
       await _prefs?.setString('pref_mode_id', currentMode.id);
     }
+
+    _sceneStyle = payload.sceneStyle.clamp(0, 5);
+    await _prefs?.setInt('pref_scene_style', _sceneStyle);
 
     _isRandomPractice = false;
     _loadBoardForCurrentLevel();
@@ -353,7 +422,7 @@ class GameController extends ChangeNotifier {
     _isRandomPractice = false;
     _prefs?.setString('pref_mode_id', currentMode.id);
     _loadBoardForCurrentLevel();
-    playPickupFeedback();
+    playButtonFeedback();
     notifyListeners();
   }
 
@@ -363,7 +432,7 @@ class GameController extends ChangeNotifier {
     _currentLevelByMode[currentMode.id] = levelIndex;
     _prefs?.setInt('current_${currentMode.id}', levelIndex);
     _loadBoardForCurrentLevel();
-    playPickupFeedback();
+    playButtonFeedback();
     notifyListeners();
   }
 
@@ -371,14 +440,14 @@ class GameController extends ChangeNotifier {
     _isRandomPractice = true;
     _randomLevel = PuzzleSolver.generateRandomLevel(target, _rng);
     _loadBoardForCurrentLevel();
-    playPickupFeedback();
+    playButtonFeedback();
     notifyListeners();
   }
 
   void exitRandomPractice() {
     _isRandomPractice = false;
     _loadBoardForCurrentLevel();
-    playPickupFeedback();
+    playButtonFeedback();
     notifyListeners();
   }
 
@@ -386,7 +455,7 @@ class GameController extends ChangeNotifier {
     if (_isRandomPractice) {
       _randomLevel = PuzzleSolver.generateRandomLevel(target, _rng);
       _loadBoardForCurrentLevel();
-      playPickupFeedback();
+      playButtonFeedback();
       notifyListeners();
       return;
     }
@@ -505,7 +574,7 @@ class GameController extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ---- Digits & Operators (Drag-and-Drop + Tap-and-Tap) ----
+  // ---- Digits & Operators ----
 
   void tapDigit(int index) {
     if (_isSolved) return;
@@ -624,25 +693,6 @@ class GameController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void clearExpression() {
-    if (_isSolved) return;
-    final hadSomething = _ops.any((o) => o != null) ||
-        _openParenIndex != null ||
-        _closeParenIndex != null;
-    _ops[0] = null;
-    _ops[1] = null;
-    _ops[2] = null;
-    _openParenIndex = null;
-    _closeParenIndex = null;
-    _selectedDigitIndex = null;
-    _selectedSlotIndex = null;
-    _holdingPiece = HoldingPiece.none;
-    _lastResult = null;
-    _lastDivisionByZero = false;
-    if (hadSomething) _playRemoveFeedback();
-    notifyListeners();
-  }
-
   void resetOrderAndClear() {
     _digits = List<int>.from(_originalDigits);
     _ops[0] = null;
@@ -722,7 +772,7 @@ class GameController extends ChangeNotifier {
     }
   }
 
-  // ---- Progressive Help & Advance Assistant ----
+  // ---- Daily Solution (strictly 1 per calendar day!) ----
 
   SolvedExpression? ensureSolution() {
     _cachedSolution ??= PuzzleSolver.solve(
@@ -733,79 +783,38 @@ class GameController extends ChangeNotifier {
     return _cachedSolution;
   }
 
-  bool needsParenthesesForCurrent() {
-    return PuzzleSolver.needsParentheses(
-      currentLevelDef.digits,
-      target,
-      currentLevelDef.allowedMask,
-    );
-  }
-
-  void requestClue() {
+  /// Reveals the solution if today's 1-per-day quota is available (or already spent on this level).
+  /// Returns `true` if revealed, `false` if today's solution was already used on another level.
+  bool revealDailySolution() {
     ensureSolution();
-    if (_hintStep < 1) {
-      _hintStep = 1;
-      playPickupFeedback();
+    if (isSolutionRevealedForCurrent) {
+      playButtonFeedback();
       notifyListeners();
+      return true;
     }
+    if (hasUsedDailySolutionToday) {
+      _hapticError();
+      if (_sfxEnabled) unawaited(audio.playSfx(SoundEffect.wrong));
+      notifyListeners();
+      return false;
+    }
+
+    final today = _todayDateKey();
+    final key = _currentPuzzleKey;
+    _lastDailySolutionDate = today;
+    _lastDailySolutionKey = key;
+    _totalHintsSeen++;
+    _prefs?.setString('pref_daily_sol_date', today);
+    _prefs?.setString('pref_daily_sol_key', key);
+    _prefs?.setInt('pref_hints_seen', _totalHintsSeen);
+    playButtonFeedback();
+    notifyListeners();
+    return true;
   }
 
-  void applyOneHintStep() {
-    final sol = ensureSolution();
-    if (sol == null || _isSolved) return;
-
-    bool digitsMatch = true;
-    for (int i = 0; i < 4; i++) {
-      if (_digits[i] != sol.digits[i]) {
-        digitsMatch = false;
-        break;
-      }
-    }
-    if (!digitsMatch) {
-      _digits = List<int>.from(sol.digits);
-      _ops[0] = sol.ops[0];
-      _ops[1] = null;
-      _ops[2] = null;
-      _openParenIndex = null;
-      _closeParenIndex = null;
-      _playDropFeedback();
-      _evaluateIfReady();
-      notifyListeners();
-      return;
-    }
-
-    if (sol.paren != null && paren != sol.paren) {
-      _openParenIndex = sol.paren!.start;
-      _closeParenIndex = sol.paren!.end;
-      _playDropFeedback();
-      _evaluateIfReady();
-      notifyListeners();
-      return;
-    }
-
-    for (int i = 0; i < 3; i++) {
-      if (_ops[i] != sol.ops[i]) {
-        _ops[i] = sol.ops[i];
-        _playDropFeedback();
-        _evaluateIfReady();
-        notifyListeners();
-        return;
-      }
-    }
-  }
-
-  void revealSolution() {
-    ensureSolution();
-    if (_hintStep < 2) {
-      _hintStep = 2;
-      _totalHintsSeen++;
-      _prefs?.setInt('pref_hints_seen', _totalHintsSeen);
-      playPickupFeedback();
-      notifyListeners();
-    }
-  }
-
-  void applySolution() {
+  /// Applies the solution only if it has already been unlocked/revealed for this level today.
+  void applyRevealedSolution() {
+    if (!isSolutionRevealedForCurrent) return;
     final sol = ensureSolution();
     if (sol == null) return;
     _digits = List<int>.from(sol.digits);
@@ -826,21 +835,21 @@ class GameController extends ChangeNotifier {
   void setDark(bool dark) {
     _isDark = dark;
     _prefs?.setBool('pref_dark', dark);
-    playPickupFeedback();
+    playButtonFeedback();
     notifyListeners();
   }
 
   void setSceneStyle(int style) {
     _sceneStyle = style.clamp(0, 5);
     _prefs?.setInt('pref_scene_style', _sceneStyle);
-    playPickupFeedback();
+    playButtonFeedback();
     notifyListeners();
   }
 
   void setShowLiveResult(bool show) {
     _showLiveResult = show;
     _prefs?.setBool('pref_live_result', show);
-    playPickupFeedback();
+    playButtonFeedback();
     notifyListeners();
   }
 
@@ -855,7 +864,7 @@ class GameController extends ChangeNotifier {
     _sfxEnabled = enabled;
     _prefs?.setBool('pref_sfx', enabled);
     unawaited(audio.setSfxEnabled(enabled));
-    if (enabled) unawaited(audio.playSfx(SoundEffect.pickup));
+    if (enabled) unawaited(audio.playSfx(SoundEffect.button));
     notifyListeners();
   }
 
@@ -863,14 +872,14 @@ class GameController extends ChangeNotifier {
     _musicEnabled = enabled;
     _prefs?.setBool('pref_music', enabled);
     unawaited(audio.setMusicEnabled(enabled));
-    if (_sfxEnabled) unawaited(audio.playSfx(SoundEffect.pickup));
+    if (_sfxEnabled) unawaited(audio.playSfx(SoundEffect.button));
     notifyListeners();
   }
 
   void setLanguage(AppLang lang) {
     _lang = lang;
-    _prefs?.setString('pref_lang', lang == AppLang.en ? 'en' : 'fr');
-    playPickupFeedback();
+    _prefs?.setString('pref_lang', lang.code);
+    playButtonFeedback();
     notifyListeners();
   }
 

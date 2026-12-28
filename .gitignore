@@ -49,5 +49,6 @@ app.*.map.json
 
 # Local signing secrets & built APK binaries (published via GitHub Releases)
 /android/key.properties
+/android/vault.secret
 /android/app/*.jks
 /apk/

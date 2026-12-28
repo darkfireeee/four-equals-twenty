@@ -1,7 +1,7 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/strings.dart';
+import '../state/backup_codec.dart';
 import '../state/game_controller.dart';
 import '../theme/app_theme.dart';
 
@@ -52,12 +52,15 @@ void showRulesDialog(
                 borderRadius: BorderRadius.circular(6),
                 border: Border.all(color: palette.tileBorder),
               ),
-              child: Text(
-                'Ex:  5 + 5 + 5 + 5 = 20\n     (8 − 3) × 4 × 1 = 20',
-                style: TextStyle(
-                  color: palette.accent,
-                  fontSize: 12.5,
-                  height: 1.6,
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: Text(
+                  'Ex:  5 + 5 + 5 + 5 = 20\n     (8 − 3) × 4 × 1 = 20',
+                  style: TextStyle(
+                    color: palette.accent,
+                    fontSize: 12.5,
+                    height: 1.6,
+                  ),
                 ),
               ),
             ),
@@ -66,7 +69,10 @@ void showRulesDialog(
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(ctx).pop(),
+          onPressed: () {
+            controller.playButtonFeedback();
+            Navigator.of(ctx).pop();
+          },
           child: Text(
             s.close,
             style: TextStyle(color: palette.textPrimary),
@@ -147,16 +153,9 @@ class _BackupModalBody extends StatefulWidget {
 }
 
 class _BackupModalBodyState extends State<_BackupModalBody> {
-  final TextEditingController _inputCtrl = TextEditingController();
   bool _merge = true;
   String? _statusMessage;
   bool _statusIsError = false;
-
-  @override
-  void dispose() {
-    _inputCtrl.dispose();
-    super.dispose();
-  }
 
   void _setStatus(String msg, {bool isError = false}) {
     setState(() {
@@ -165,59 +164,49 @@ class _BackupModalBodyState extends State<_BackupModalBody> {
     });
   }
 
-  Future<void> _copyCode() async {
-    final code = widget.controller.exportBackupCode();
-    await Clipboard.setData(ClipboardData(text: code));
-    widget.controller.playPickupFeedback();
-    _setStatus(widget.controller.s.backupCopiedMsg);
-  }
-
-  Future<void> _shareCode() async {
-    final code = widget.controller.exportBackupCode();
-    final ok = await widget.controller.backupChannel.shareText(
-      code,
-      title: '4=20 Sauvegarde',
-    );
-    if (!ok) {
-      await _copyCode();
-    }
-  }
-
-  Future<void> _saveFile() async {
-    final code = widget.controller.exportBackupCode();
+  String _defaultBackupFilename() {
     final now = DateTime.now();
     final stamp =
         '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+    return '4-equals-20_$stamp${BackupCodec.fileExtension}';
+  }
+
+  Future<void> _saveFile() async {
+    widget.controller.playButtonFeedback();
+    final bytes = widget.controller.exportBackupBytes();
     final ok = await widget.controller.backupChannel.saveBackupFile(
-      '4=20_sauvegarde_$stamp.4e20',
-      code,
+      _defaultBackupFilename(),
+      bytes,
     );
     if (ok) {
       _setStatus(widget.controller.s.backupSavedFileMsg);
     }
   }
 
-  Future<void> _openFile() async {
-    final content = await widget.controller.backupChannel.openBackupFile();
-    if (content == null || content.trim().isEmpty) return;
-    await _doImport(content);
-  }
-
-  Future<void> _pasteFromClipboard() async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final text = data?.text?.trim() ?? '';
-    if (text.isNotEmpty) {
-      _inputCtrl.text = text;
-      widget.controller.playPickupFeedback();
+  Future<void> _shareFile() async {
+    widget.controller.playButtonFeedback();
+    final bytes = widget.controller.exportBackupBytes();
+    final ok = await widget.controller.backupChannel.shareBackupFile(
+      _defaultBackupFilename(),
+      bytes,
+      title: '4=20 Backup',
+    );
+    if (ok) {
+      _setStatus(widget.controller.s.backupSharedFileMsg);
     }
   }
 
-  Future<void> _doImport(String raw) async {
-    final res = await widget.controller.importBackupCode(raw, merge: _merge);
+  Future<void> _openFile() async {
+    widget.controller.playButtonFeedback();
+    final bytes = await widget.controller.backupChannel.openBackupFile();
+    if (bytes == null || bytes.isEmpty) return;
+    final res = await widget.controller.importBackupBytes(
+      bytes,
+      merge: _merge,
+    );
     if (res == null) {
       _setStatus(widget.controller.s.backupInvalidMsg, isError: true);
     } else {
-      _inputCtrl.clear();
       _setStatus(
         widget.controller.s.backupRestoredMsg(
           widget.controller.totalCompletedAllModes,
@@ -234,356 +223,290 @@ class _BackupModalBodyState extends State<_BackupModalBody> {
         final c = widget.controller;
         final p = c.isDark ? AppPalette.dark : AppPalette.light;
         final s = c.s;
-        final viewInsets = MediaQuery.of(context).viewInsets;
 
-        return Padding(
-          padding: EdgeInsets.only(bottom: viewInsets.bottom),
-          child: Container(
-            decoration: BoxDecoration(
-              color: p.surface,
-              borderRadius:
-                  const BorderRadius.vertical(top: Radius.circular(16)),
-              border: Border(top: BorderSide(color: p.tileBorder, width: 1)),
-            ),
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-            child: SafeArea(
-              top: false,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 36,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: p.tileBorder,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
+        return Container(
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius:
+                const BorderRadius.vertical(top: Radius.circular(16)),
+            border: Border(top: BorderSide(color: p.tileBorder, width: 1)),
+          ),
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+          child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: p.tileBorder,
+                        borderRadius: BorderRadius.circular(2),
                       ),
                     ),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.cloud_sync_outlined,
-                          color: p.accent,
-                          size: 21,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            s.backupTitle,
-                            style: TextStyle(
-                              color: p.textPrimary,
-                              fontSize: 16.5,
-                              fontWeight: FontWeight.w700,
-                            ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.verified_user_outlined,
+                        color: p.accent,
+                        size: 21,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          s.backupTitle,
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
-                        IconButton(
-                          icon: Icon(Icons.close, color: p.textSecondary, size: 20),
-                          onPressed: () => Navigator.of(context).pop(),
+                      ),
+                      IconButton(
+                        icon: Icon(Icons.close, color: p.textSecondary, size: 20),
+                        onPressed: () {
+                          c.playButtonFeedback();
+                          Navigator.of(context).pop();
+                        },
+                      ),
+                    ],
+                  ),
+                  Text(
+                    s.backupSubtitle,
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 12,
+                      height: 1.4,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: p.bg,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: p.tileBorder),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          s.backupProgressSummary(
+                            c.totalCompletedAllModes,
+                            c.totalLevelsAllModes,
+                          ),
+                          style: TextStyle(
+                            color: p.accent,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.only(top: 1.5),
+                              child: Icon(
+                                Icons.lock_outline,
+                                size: 13.5,
+                                color: p.textMuted,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                s.backupSecurityBadge,
+                                style: TextStyle(
+                                  color: p.textMuted,
+                                  fontSize: 11,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
-                    Text(
-                      s.backupSubtitle,
-                      style: TextStyle(
-                        color: p.textSecondary,
-                        fontSize: 12,
-                        height: 1.4,
-                      ),
-                    ),
+                  ),
+
+                  if (_statusMessage != null) ...[
                     const SizedBox(height: 10),
                     Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 9,
-                      ),
+                      padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
-                        color: p.bg,
+                        color: (_statusIsError ? p.error : p.success)
+                            .withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: p.tileBorder),
+                        border: Border.all(
+                          color: (_statusIsError ? p.error : p.success)
+                              .withValues(alpha: 0.55),
+                        ),
                       ),
                       child: Text(
-                        s.backupProgressSummary(
-                          c.totalCompletedAllModes,
-                          c.totalLevelsAllModes,
-                        ),
+                        _statusMessage!,
                         style: TextStyle(
-                          color: p.accent,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
+                          color: _statusIsError ? p.error : p.success,
+                          fontSize: 12,
+                          height: 1.35,
                         ),
                       ),
                     ),
+                  ],
 
-                    if (_statusMessage != null) ...[
-                      const SizedBox(height: 10),
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: (_statusIsError ? p.error : p.success)
-                              .withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(
-                            color: (_statusIsError ? p.error : p.success)
-                                .withValues(alpha: 0.55),
-                          ),
-                        ),
-                        child: Text(
-                          _statusMessage!,
-                          style: TextStyle(
-                            color: _statusIsError ? p.error : p.success,
-                            fontSize: 12,
-                            height: 1.35,
-                          ),
-                        ),
-                      ),
-                    ],
-
-                    const SizedBox(height: 16),
-                    Text(
-                      s.backupExportHeading,
-                      style: TextStyle(
-                        color: p.textPrimary,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                      ),
+                  const SizedBox(height: 18),
+                  Text(
+                    s.backupExportHeading,
+                    style: TextStyle(
+                      color: p.textPrimary,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
                     ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        OutlinedButton.icon(
-                          key: const Key('backup_copy_btn'),
-                          onPressed: _copyCode,
-                          icon: Icon(Icons.copy, size: 15, color: p.textPrimary),
-                          label: Text(
-                            s.backupCopyCode,
-                            style: TextStyle(
-                              color: p.textPrimary,
-                              fontSize: 12,
-                            ),
-                          ),
-                          style: OutlinedButton.styleFrom(
-                            side: BorderSide(color: p.tileBorder),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 10,
-                            ),
-                          ),
-                        ),
-                        OutlinedButton.icon(
-                          key: const Key('backup_share_btn'),
-                          onPressed: _shareCode,
-                          icon: Icon(Icons.share_outlined,
-                              size: 15, color: p.textPrimary),
-                          label: Text(
-                            s.backupShare,
-                            style: TextStyle(
-                              color: p.textPrimary,
-                              fontSize: 12,
-                            ),
-                          ),
-                          style: OutlinedButton.styleFrom(
-                            side: BorderSide(color: p.tileBorder),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 10,
-                            ),
-                          ),
-                        ),
-                        OutlinedButton.icon(
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
                           key: const Key('backup_save_file_btn'),
                           onPressed: _saveFile,
                           icon: Icon(Icons.save_alt,
-                              size: 15, color: p.accent),
+                              size: 16, color: p.accent),
                           label: Text(
                             s.backupSaveFile,
                             style: TextStyle(
                               color: p.accent,
-                              fontSize: 12,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                           style: OutlinedButton.styleFrom(
                             side: BorderSide(
-                              color: p.accent.withValues(alpha: 0.7),
+                              color: p.accent.withValues(alpha: 0.78),
+                              width: 1.2,
                             ),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(6),
                             ),
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 10,
+                              horizontal: 10,
+                              vertical: 12,
                             ),
                           ),
                         ),
-                      ],
-                    ),
-
-                    const SizedBox(height: 18),
-                    Divider(
-                      color: p.tileBorder.withValues(alpha: 0.5),
-                      height: 1,
-                    ),
-                    const SizedBox(height: 14),
-
-                    Text(
-                      s.backupImportHeading,
-                      style: TextStyle(
-                        color: p.textPrimary,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
                       ),
-                    ),
-                    const SizedBox(height: 8),
-
-                    // File picker import button
-                    OutlinedButton.icon(
-                      key: const Key('backup_open_file_btn'),
-                      onPressed: _openFile,
-                      icon: Icon(Icons.folder_open_outlined,
-                          size: 16, color: p.textPrimary),
-                      label: Text(
-                        s.backupOpenFile,
-                        style: TextStyle(color: p.textPrimary, fontSize: 12.5),
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        side: BorderSide(color: p.tileBorder),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        padding: const EdgeInsets.symmetric(vertical: 11),
-                      ),
-                    ),
-
-                    const SizedBox(height: 10),
-
-                    // Text field for pasting 4E20:... code
-                    TextField(
-                      key: const Key('backup_code_input'),
-                      controller: _inputCtrl,
-                      maxLines: 2,
-                      style: TextStyle(
-                        color: p.textPrimary,
-                        fontSize: 12,
-                      ),
-                      decoration: InputDecoration(
-                        hintText: s.backupPasteHint,
-                        hintStyle: TextStyle(
-                          color: p.textMuted,
-                          fontSize: 12,
-                        ),
-                        filled: true,
-                        fillColor: p.bg,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(6),
-                          borderSide: BorderSide(color: p.tileBorder),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(6),
-                          borderSide: BorderSide(color: p.tileBorder),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(6),
-                          borderSide: BorderSide(color: p.accent),
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            s.backupMergeToggle,
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          key: const Key('backup_share_file_btn'),
+                          onPressed: _shareFile,
+                          icon: Icon(Icons.share_outlined,
+                              size: 16, color: p.textPrimary),
+                          label: Text(
+                            s.backupShareFile,
                             style: TextStyle(
-                              color: p.textSecondary,
-                              fontSize: 11.5,
+                              color: p.textPrimary,
+                              fontSize: 12.5,
                             ),
                           ),
-                        ),
-                        Switch(
-                          value: _merge,
-                          onChanged: (v) => setState(() => _merge = v),
-                          activeThumbColor: p.bg,
-                          activeTrackColor: p.accent,
-                        ),
-                      ],
-                    ),
-
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        OutlinedButton(
-                          onPressed: _pasteFromClipboard,
                           style: OutlinedButton.styleFrom(
-                            foregroundColor: p.textSecondary,
                             side: BorderSide(color: p.tileBorder),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(6),
                             ),
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 11,
-                            ),
-                          ),
-                          child: Text(
-                            s.backupPasteBtn,
-                            style: const TextStyle(fontSize: 12.5),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: OutlinedButton(
-                            key: const Key('backup_restore_btn'),
-                            onPressed: () => _doImport(_inputCtrl.text),
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: p.success,
-                              side: BorderSide(color: p.success, width: 1.3),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              padding: const EdgeInsets.symmetric(vertical: 11),
-                            ),
-                            child: Text(
-                              s.backupRestoreBtn,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                              ),
+                              horizontal: 10,
+                              vertical: 12,
                             ),
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
+                  ),
 
-                    const SizedBox(height: 14),
-                    Text(
-                      s.backupAutoNote,
-                      textAlign: TextAlign.center,
+                  const SizedBox(height: 18),
+                  Divider(
+                    color: p.tileBorder.withValues(alpha: 0.5),
+                    height: 1,
+                  ),
+                  const SizedBox(height: 14),
+
+                  Text(
+                    s.backupImportHeading,
+                    style: TextStyle(
+                      color: p.textPrimary,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          s.backupMergeToggle,
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                      Switch(
+                        key: const Key('backup_merge_switch'),
+                        value: _merge,
+                        onChanged: (v) {
+                          c.playButtonFeedback();
+                          setState(() => _merge = v);
+                        },
+                        activeThumbColor: p.bg,
+                        activeTrackColor: p.accent,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+
+                  OutlinedButton.icon(
+                    key: const Key('backup_open_file_btn'),
+                    onPressed: _openFile,
+                    icon: Icon(Icons.folder_open_outlined,
+                        size: 17, color: p.success),
+                    label: Text(
+                      s.backupOpenFile,
                       style: TextStyle(
-                        color: p.textMuted,
-                        fontSize: 11,
-                        height: 1.35,
+                        color: p.success,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                  ],
-                ),
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(color: p.success, width: 1.3),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                  ),
+
+                  const SizedBox(height: 16),
+                  Text(
+                    s.backupAutoNote,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: p.textMuted,
+                      fontSize: 11,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -722,6 +645,7 @@ void showSettingsSheet(
                     OutlinedButton.icon(
                       key: const Key('open_backup_btn'),
                       onPressed: () {
+                        controller.playButtonFeedback();
                         Navigator.of(ctx).pop();
                         showBackupSheet(context, controller);
                       },
@@ -852,30 +776,27 @@ void showSettingsSheet(
 
                     const SizedBox(height: 14),
 
-                    // Language selector
-                    Row(
+                    // Language selector (8 languages)
+                    Text(
+                      s.language,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 7,
+                      runSpacing: 7,
                       children: [
-                        Text(
-                          s.language,
-                          style: TextStyle(
-                            color: p.textPrimary,
-                            fontSize: 13.5,
+                        for (final l in AppLang.values)
+                          _LangChip(
+                            key: Key('lang_chip_${l.code}'),
+                            label: l.nativeName,
+                            selected: controller.lang == l,
+                            palette: p,
+                            onTap: () => controller.setLanguage(l),
                           ),
-                        ),
-                        const Spacer(),
-                        _LangChip(
-                          label: 'FR',
-                          selected: controller.lang == AppLang.fr,
-                          palette: p,
-                          onTap: () => controller.setLanguage(AppLang.fr),
-                        ),
-                        const SizedBox(width: 8),
-                        _LangChip(
-                          label: 'EN',
-                          selected: controller.lang == AppLang.en,
-                          palette: p,
-                          onTap: () => controller.setLanguage(AppLang.en),
-                        ),
                       ],
                     ),
 
@@ -891,6 +812,7 @@ void showSettingsSheet(
                         Expanded(
                           child: OutlinedButton(
                             onPressed: () {
+                              controller.playButtonFeedback();
                               Navigator.of(ctx).pop();
                               showRulesDialog(context, controller, p);
                             },
@@ -912,6 +834,7 @@ void showSettingsSheet(
                         Expanded(
                           child: OutlinedButton(
                             onPressed: () {
+                              controller.playButtonFeedback();
                               showDialog<void>(
                                 context: ctx,
                                 builder: (dCtx) => AlertDialog(
@@ -934,8 +857,10 @@ void showSettingsSheet(
                                   ),
                                   actions: [
                                     TextButton(
-                                      onPressed: () =>
-                                          Navigator.of(dCtx).pop(),
+                                      onPressed: () {
+                                        controller.playButtonFeedback();
+                                        Navigator.of(dCtx).pop();
+                                      },
                                       child: Text(
                                         s.cancel,
                                         style:
@@ -1051,6 +976,7 @@ class _LangChip extends StatelessWidget {
   final VoidCallback onTap;
 
   const _LangChip({
+    super.key,
     required this.label,
     required this.selected,
     required this.palette,
@@ -1062,7 +988,7 @@ class _LangChip extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
         decoration: BoxDecoration(
           color: selected ? palette.textPrimary : Colors.transparent,
           borderRadius: BorderRadius.circular(5),
@@ -1074,8 +1000,8 @@ class _LangChip extends StatelessWidget {
           label,
           style: TextStyle(
             color: selected ? palette.bg : palette.textSecondary,
-            fontSize: 12.5,
-            fontWeight: FontWeight.w700,
+            fontSize: 12,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
           ),
         ),
       ),

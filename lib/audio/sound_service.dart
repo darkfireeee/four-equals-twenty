@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 
 enum SoundEffect {
+  button('button'),
   pickup('pickup'),
   drop('drop'),
   remove('remove'),

@@ -37,7 +37,10 @@ class ModesScreen extends StatelessWidget {
                           color: palette.textPrimary,
                           size: 24,
                         ),
-                        onPressed: () => Navigator.of(context).pop(),
+                        onPressed: () {
+                          controller.playButtonFeedback();
+                          Navigator.of(context).pop();
+                        },
                       ),
                       const SizedBox(width: 4),
                       Text(
@@ -208,6 +211,7 @@ class _ModeCard extends StatelessWidget {
                       children: [
                         Text(
                           mode.title,
+                          textDirection: TextDirection.ltr,
                           style: TextStyle(
                             color: palette.textPrimary,
                             fontSize: 22,

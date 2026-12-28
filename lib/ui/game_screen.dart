@@ -95,6 +95,7 @@ class _GameScreenState extends State<GameScreen>
   }
 
   void _openModes(AppPalette p) {
+    widget.controller.playButtonFeedback();
     setState(() => _showHelpOverlay = false);
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -104,6 +105,7 @@ class _GameScreenState extends State<GameScreen>
   }
 
   void _openLevels(AppPalette p) {
+    widget.controller.playButtonFeedback();
     setState(() => _showHelpOverlay = false);
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -114,7 +116,7 @@ class _GameScreenState extends State<GameScreen>
   }
 
   void _toggleHelpOverlay() {
-    widget.controller.playPickupFeedback();
+    widget.controller.playButtonFeedback();
     if (!_showHelpOverlay) {
       widget.controller.ensureSolution();
     }
@@ -176,12 +178,15 @@ class _GameScreenState extends State<GameScreen>
                                             : p.textPrimary,
                                         size: 26,
                                       ),
-                                      onPressed: () => showSettingsSheet(
-                                        context,
-                                        c,
-                                        onOpenModes: () => _openModes(p),
-                                        onOpenLevels: () => _openLevels(p),
-                                      ),
+                                      onPressed: () {
+                                        c.playButtonFeedback();
+                                        showSettingsSheet(
+                                          context,
+                                          c,
+                                          onOpenModes: () => _openModes(p),
+                                          onOpenLevels: () => _openLevels(p),
+                                        );
+                                      },
                                     ),
                                     const SizedBox(width: 2),
                                     // Direct 1-tap mode switcher badge (4=20 / 4=24 / ...)
@@ -199,6 +204,7 @@ class _GameScreenState extends State<GameScreen>
                                           children: [
                                             Text(
                                               mode.title,
+                                              textDirection: TextDirection.ltr,
                                               style: TextStyle(
                                                 color: (c.isDark
                                                         ? Colors.white
@@ -271,6 +277,7 @@ class _GameScreenState extends State<GameScreen>
                                               c.currentLevelNumber,
                                               mode.levelCount,
                                             ),
+                                            textDirection: TextDirection.ltr,
                                             style: TextStyle(
                                               color: c.isDark
                                                   ? Colors.white
@@ -303,6 +310,7 @@ class _GameScreenState extends State<GameScreen>
                                           ),
                                           child: Text(
                                             '∞ · ${c.randomSolvedCount}',
+                                            textDirection: TextDirection.ltr,
                                             style: TextStyle(
                                               color: c.isDark
                                                   ? Colors.white
@@ -326,9 +334,12 @@ class _GameScreenState extends State<GameScreen>
                                     child: Padding(
                                       padding:
                                           const EdgeInsets.only(bottom: 34),
-                                      child: _SkyResultReadout(
-                                        controller: c,
-                                        palette: p,
+                                      child: Directionality(
+                                        textDirection: TextDirection.ltr,
+                                        child: _SkyResultReadout(
+                                          controller: c,
+                                          palette: p,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -450,16 +461,19 @@ class _GameScreenState extends State<GameScreen>
                                     curve: Curves.easeOutBack,
                                     child: FittedBox(
                                       fit: BoxFit.scaleDown,
-                                      child: _FreeEquationRow(
-                                        controller: c,
-                                        palette: p,
-                                        isDraggingOp: isDraggingOp,
-                                        showOpenParenTargets:
-                                            isDraggingOpenParen,
-                                        showCloseParenTargets:
-                                            isDraggingCloseParen,
-                                        onStartDrag: _startDrag,
-                                        onEndDrag: _endDrag,
+                                      child: Directionality(
+                                        textDirection: TextDirection.ltr,
+                                        child: _FreeEquationRow(
+                                          controller: c,
+                                          palette: p,
+                                          isDraggingOp: isDraggingOp,
+                                          showOpenParenTargets:
+                                              isDraggingOpenParen,
+                                          showCloseParenTargets:
+                                              isDraggingCloseParen,
+                                          onStartDrag: _startDrag,
+                                          onEndDrag: _endDrag,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -480,12 +494,15 @@ class _GameScreenState extends State<GameScreen>
                           // ZERO squares or boxes around symbols — freely draggable AND tappable!
                           Padding(
                             padding: const EdgeInsets.fromLTRB(16, 4, 16, 26),
-                            child: _FreeSymbolTrayRow(
-                              controller: c,
-                              def: def,
-                              palette: p,
-                              onStartDrag: _startDrag,
-                              onEndDrag: _endDrag,
+                            child: Directionality(
+                              textDirection: TextDirection.ltr,
+                              child: _FreeSymbolTrayRow(
+                                controller: c,
+                                def: def,
+                                palette: p,
+                                onStartDrag: _startDrag,
+                                onEndDrag: _endDrag,
+                              ),
                             ),
                           ),
                         ],
@@ -1769,7 +1786,7 @@ class _FreeTrayGlyph extends StatelessWidget {
   }
 }
 
-/// Sleek 4=10-style Help & Advance Overlay over the upper sky (leaving equation visible below!).
+/// Sleek 4=10-style Help Overlay with a strict 1-solution-per-day limit.
 class _HelpOverlay extends StatelessWidget {
   final GameController controller;
   final AppPalette palette;
@@ -1790,7 +1807,13 @@ class _HelpOverlay extends StatelessWidget {
     final sortedNums = (List<int>.from(c.originalDigits)..sort()).join();
     final lastSol = c.lastSolutionForCurrentLevel;
     final sol = c.cachedSolution;
-    final needsParen = c.needsParenthesesForCurrent();
+
+    final isRevealedHere = c.isSolutionRevealedForCurrent && sol != null;
+    final isDailyLocked = c.hasUsedDailySolutionToday && !isRevealedHere;
+    final untilTomorrow = c.timeUntilNextDailySolution;
+    final totalMins = math.max(1, untilTomorrow.inMinutes);
+    final hoursLeft = totalMins ~/ 60;
+    final minsLeft = totalMins % 60;
 
     return Positioned(
       top: 0,
@@ -1806,7 +1829,7 @@ class _HelpOverlay extends StatelessWidget {
             child: Column(
               children: [
                 Align(
-                  alignment: Alignment.centerLeft,
+                  alignment: AlignmentDirectional.centerStart,
                   child: IconButton(
                     key: const Key('help_close_btn'),
                     icon: Icon(Icons.close, color: p.textPrimary, size: 28),
@@ -1815,83 +1838,52 @@ class _HelpOverlay extends StatelessWidget {
                 ),
                 Expanded(
                   child: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          c.isRandomPractice
-                              ? '${c.currentMode.title} · ∞'
-                              : s.levelShort(c.currentLevelNumber),
-                          style: TextStyle(
-                            color: p.textPrimary,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          s.numbersLine(rawNums, sortedNums),
-                          style: TextStyle(
-                            color: p.textSecondary,
-                            fontSize: 12.5,
-                          ),
-                        ),
-                        if (lastSol != null) ...[
-                          const SizedBox(height: 5),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
                           Text(
-                            s.lastSolutionLine(lastSol),
+                            c.isRandomPractice
+                                ? '${c.currentMode.title} · ∞'
+                                : s.levelShort(c.currentLevelNumber),
                             style: TextStyle(
-                              color: p.success.withValues(alpha: 0.9),
+                              color: p.textPrimary,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            s.numbersLine(rawNums, sortedNums),
+                            style: TextStyle(
+                              color: p.textSecondary,
                               fontSize: 12.5,
                             ),
                           ),
-                        ],
-                        const SizedBox(height: 20),
-                        Text(
-                          s.solutionTitle,
-                          style: TextStyle(
-                            color: p.textPrimary,
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          s.solutionsSeenCount(c.totalHintsSeen),
-                          style: TextStyle(
-                            color: p.textSecondary,
-                            fontSize: 12,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-
-                        // Progressive hint info or full solution
-                        if (c.hintStep == 1 && sol != null) ...[
+                          if (lastSol != null) ...[
+                            const SizedBox(height: 5),
+                            Text(
+                              s.lastSolutionLine(lastSol),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: p.success.withValues(alpha: 0.9),
+                                fontSize: 12.5,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 22),
                           Text(
-                            '${s.hintParensRequired(needsParen)}\n${s.hintStartWith(sol.digits[0], sol.ops[0].symbol)}',
-                            textAlign: TextAlign.center,
+                            s.solutionTitle,
                             style: TextStyle(
-                              color: p.accent,
-                              fontSize: 13,
-                              height: 1.5,
+                              color: p.textPrimary,
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w500,
                             ),
                           ),
-                          const SizedBox(height: 14),
-                        ] else if (c.hintStep >= 2 && sol != null) ...[
+                          const SizedBox(height: 6),
                           Text(
-                            '${sol.format()} = ${c.target}',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: p.success,
-                              fontSize: 19,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.8,
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-                        ] else ...[
-                          Text(
-                            s.hintNeedHelpPrompt,
+                            s.solutionsSeenCount(c.totalHintsSeen),
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               color: p.textSecondary,
@@ -1899,68 +1891,29 @@ class _HelpOverlay extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(height: 14),
-                        ],
 
-                        // Action buttons matching the crisp white-bordered button style of 4=10!
-                        Wrap(
-                          alignment: WrapAlignment.center,
-                          spacing: 10,
-                          runSpacing: 10,
-                          children: [
-                            if (!c.isSolved)
-                              OutlinedButton(
-                                key: const Key('help_step_btn'),
-                                onPressed: () {
-                                  c.applyOneHintStep();
-                                },
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: p.accent,
-                                  side: BorderSide(
-                                    color: p.accent.withValues(alpha: 0.85),
-                                    width: 1.3,
-                                  ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(5),
-                                  ),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 16,
-                                    vertical: 10,
-                                  ),
-                                ),
-                                child: Text(
-                                  s.hintPlaceOneBtn,
-                                  style: const TextStyle(fontSize: 13),
+                          // Strict 1-solution-per-day UI states
+                          if (isRevealedHere) ...[
+                            Directionality(
+                              textDirection: TextDirection.ltr,
+                              child: Text(
+                                '${sol.format()} = ${c.target}',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: p.success,
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.8,
                                 ),
                               ),
-                            if (c.hintStep < 2)
-                              OutlinedButton(
-                                key: const Key('help_reveal_btn'),
-                                onPressed: c.revealSolution,
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: p.textPrimary,
-                                  side: BorderSide(
-                                    color: p.textPrimary.withValues(alpha: 0.88),
-                                    width: 1.3,
-                                  ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(5),
-                                  ),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 18,
-                                    vertical: 10,
-                                  ),
-                                ),
-                                child: Text(
-                                  s.hintRevealBtn,
-                                  style: const TextStyle(fontSize: 13),
-                                ),
-                              )
-                            else
+                            ),
+                            const SizedBox(height: 16),
+                            if (!c.isSolved)
                               OutlinedButton(
                                 key: const Key('help_apply_btn'),
                                 onPressed: () {
                                   onClose();
-                                  c.applySolution();
+                                  c.applyRevealedSolution();
                                 },
                                 style: OutlinedButton.styleFrom(
                                   foregroundColor: p.success,
@@ -1972,37 +1925,124 @@ class _HelpOverlay extends StatelessWidget {
                                     borderRadius: BorderRadius.circular(5),
                                   ),
                                   padding: const EdgeInsets.symmetric(
-                                    horizontal: 18,
+                                    horizontal: 22,
                                     vertical: 10,
                                   ),
                                 ),
                                 child: Text(
                                   s.hintApplyBtn,
-                                  style: const TextStyle(fontSize: 13),
+                                  style: const TextStyle(fontSize: 13.5),
                                 ),
                               ),
-                          ],
-                        ),
-
-                        const SizedBox(height: 10),
-                        // Quick skip / next level link
-                        if (!c.isRandomPractice &&
-                            c.currentLevelIndex < c.currentMode.levelCount - 1)
-                          TextButton(
-                            key: const Key('help_skip_btn'),
-                            onPressed: () {
-                              onClose();
-                              c.nextLevel();
-                            },
-                            child: Text(
-                              s.skipLevel,
+                          ] else if (isDailyLocked) ...[
+                            Text(
+                              s.dailyLimitReachedTitle,
+                              textAlign: TextAlign.center,
                               style: TextStyle(
-                                color: p.textMuted,
-                                fontSize: 12,
+                                color: p.warning,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                height: 1.4,
                               ),
                             ),
-                          ),
-                      ],
+                            const SizedBox(height: 6),
+                            Text(
+                              s.dailyLimitCountdown(hoursLeft, minsLeft),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 12,
+                                height: 1.4,
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            OutlinedButton.icon(
+                              key: const Key('help_locked_btn'),
+                              onPressed: null,
+                              icon: Icon(
+                                Icons.lock_outline,
+                                size: 15,
+                                color: p.textMuted.withValues(alpha: 0.7),
+                              ),
+                              label: Text(
+                                s.dailyLimitTomorrowBtn,
+                                style: TextStyle(
+                                  color: p.textMuted.withValues(alpha: 0.8),
+                                  fontSize: 13,
+                                ),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                disabledForegroundColor:
+                                    p.textMuted.withValues(alpha: 0.7),
+                                side: BorderSide(
+                                  color: p.tileBorder.withValues(alpha: 0.65),
+                                  width: 1.2,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 18,
+                                  vertical: 10,
+                                ),
+                              ),
+                            ),
+                          ] else ...[
+                            Text(
+                              s.dailyLimitQuestion,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 12.5,
+                                height: 1.45,
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            OutlinedButton(
+                              key: const Key('help_reveal_btn'),
+                              onPressed: c.revealDailySolution,
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: p.textPrimary,
+                                side: BorderSide(
+                                  color: p.textPrimary.withValues(alpha: 0.88),
+                                  width: 1.3,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 22,
+                                  vertical: 10,
+                                ),
+                              ),
+                              child: Text(
+                                s.hintRevealBtn,
+                                style: const TextStyle(fontSize: 13.5),
+                              ),
+                            ),
+                          ],
+
+                          const SizedBox(height: 12),
+                          // Subtle skip link so players are never permanently blocked
+                          if (!c.isRandomPractice &&
+                              c.currentLevelIndex <
+                                  c.currentMode.levelCount - 1)
+                            TextButton(
+                              key: const Key('help_skip_btn'),
+                              onPressed: () {
+                                onClose();
+                                c.nextLevel();
+                              },
+                              child: Text(
+                                s.skipLevel,
+                                style: TextStyle(
+                                  color: p.textMuted,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
