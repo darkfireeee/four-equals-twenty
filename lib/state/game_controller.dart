@@ -168,8 +168,13 @@ class GameController extends ChangeNotifier {
     _musicEnabled = _prefs?.getBool('pref_music') ?? true;
     _sceneStyle = (_prefs?.getInt('pref_scene_style') ?? 0).clamp(0, 5);
     _totalHintsSeen = _prefs?.getInt('pref_hints_seen') ?? 0;
-    final langCode = _prefs?.getString('pref_lang') ?? 'fr';
-    _lang = langCode == 'en' ? AppLang.en : AppLang.fr;
+    final savedLang = _prefs?.getString('pref_lang');
+    if (savedLang != null) {
+      _lang = savedLang == 'en' ? AppLang.en : AppLang.fr;
+    } else {
+      final sysLang = PlatformDispatcher.instance.locale.languageCode;
+      _lang = sysLang == 'fr' ? AppLang.fr : AppLang.en;
+    }
 
     final savedModeId = _prefs?.getString('pref_mode_id') ?? 'm20';
     final idx = kAllGameModes.indexWhere((m) => m.id == savedModeId);

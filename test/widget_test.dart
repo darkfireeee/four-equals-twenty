@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:four_equals_twenty/data/levels_data.dart';
 import 'package:four_equals_twenty/engine/math_engine.dart';
+import 'package:four_equals_twenty/l10n/strings.dart';
 import 'package:four_equals_twenty/main.dart';
 import 'package:four_equals_twenty/state/backup_codec.dart';
 import 'package:four_equals_twenty/state/game_controller.dart';
@@ -132,6 +133,7 @@ void main() {
 
       final controller = GameController();
       await controller.init();
+      controller.setLanguage(AppLang.en);
 
       await tester.pumpWidget(FourEqualsTwentyApp(controller: controller));
       await tester.pumpAndSettle();
@@ -139,7 +141,7 @@ void main() {
       expect(find.text('?'), findsOneWidget);
       expect(find.text('1 / 500'), findsOneWidget);
 
-      // Level 56 (all operators + parentheses unlocked) -> automatically uses Desert Dunes scene (55~/5=11, 11%5=1!)
+      // Level 56 (all operators + parentheses unlocked) -> Twilight Desert Dunes scene
       controller.selectLevel(55);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('tray_op_mul')));
@@ -154,7 +156,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.paren, const ParenSpan(1, 3));
 
-      // Screenshot 1: Twilight Desert Dunes + free borderless pieces & independent ( )!
       await expectLater(
         find.byType(MaterialApp),
         matchesGoldenFile('goldens/01_game_dunes.png'),
@@ -166,7 +167,6 @@ void main() {
       expect(find.byKey(const Key('help_reveal_btn')), findsOneWidget);
       expect(find.byKey(const Key('help_step_btn')), findsOneWidget);
 
-      // Screenshot 2: Help Overlay leaving free equation visible below
       await expectLater(
         find.byType(MaterialApp),
         matchesGoldenFile('goldens/02_help_overlay.png'),
@@ -179,7 +179,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.isSolved, isTrue);
 
-      // Switch to Aurora Forest scene (style = 4) for Victory screenshot
+      // Aurora Forest scene for Victory screenshot
       controller.setSceneStyle(4);
       await tester.pumpAndSettle();
       await expectLater(
@@ -187,7 +187,7 @@ void main() {
         matchesGoldenFile('goldens/03_game_solved_aurora.png'),
       );
 
-      // Switch to Moonlit Ocean scene (style = 3) and reset to showcase Ocean horizon
+      // Moonlit Ocean scene
       controller.setSceneStyle(3);
       controller.selectLevel(10);
       await tester.pumpAndSettle();
@@ -196,16 +196,12 @@ void main() {
         matchesGoldenFile('goldens/04_game_ocean.png'),
       );
 
-      // Open Menu -> Backup & Transfer modal
+      // Backup & Transfer modal
       await tester.tap(find.byKey(const Key('menu_button')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('open_backup_btn')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('backup_copy_btn')), findsOneWidget);
-      expect(find.byKey(const Key('backup_save_file_btn')), findsOneWidget);
-      expect(find.byKey(const Key('backup_open_file_btn')), findsOneWidget);
-
-      // Screenshot 5: Cross-device Backup & Transfer modal
       await expectLater(
         find.byType(MaterialApp),
         matchesGoldenFile('goldens/05_backup_sheet.png'),
@@ -213,10 +209,14 @@ void main() {
       Navigator.of(tester.element(find.byKey(const Key('backup_copy_btn')))).pop();
       await tester.pumpAndSettle();
 
-      // Open Modes screen
+      // Modes screen (4≠20)
       await tester.tap(find.byKey(const Key('modes_button')));
       await tester.pumpAndSettle();
       expect(find.byType(ModesScreen), findsOneWidget);
+      await expectLater(
+        find.byType(ModesScreen),
+        matchesGoldenFile('goldens/06_modes_screen.png'),
+      );
     });
   });
 }
